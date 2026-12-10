@@ -11,6 +11,7 @@
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,shapes.geometric}
 \graphicspath{{figures/}}
+\makeatletter\newcommand{\tableinput}[1]{\@@input #1 }\makeatother
 
 \input{generated/macros_accuracy}
 \input{generated/macros_faults}
@@ -80,7 +81,8 @@ e(C) = \operatorname{round}\Bigl((1 - f_{\mathit{ch}(C)}) \sum_{p \in C} a(p)\Bi
 with fees $f_{\mathrm{TR}}=0$, $f_{\mathrm{QR}}=0.01$, $f_{\mathrm{POS}}=0.015$. The channel of a line follows from its TIN (provider or acquirer transit TIN, otherwise transfer). For a line $\ell$ and the set $U$ of already allocated payments, the feasible set is
 \begin{multline}
 \mathcal{C}(\ell) = \{\, C : \mathit{ch}(C) = \mathit{ch}(\ell),\ |e(C) - a(\ell)| \le \tau_C,\\
-d(\ell) - d(C) \in [-w^-_{\mathit{ch}}, w^+_{\mathit{ch}}],\ C \cap U = \emptyset,\ \mathrm{TIN}(C,\ell),\ \mathrm{AG}(C,\ell) \,\}
+d(\ell) - d(C) \in [-w^-_{\mathit{ch}}, w^+_{\mathit{ch}}],\ C \cap U = \emptyset,\\
+\mathrm{TIN}(C,\ell),\ \mathrm{AG}(C,\ell) \,\}
 \end{multline}
 where $\tau_C$ is $0$ for transfers and $|C|+1$ sum for fee rounding, the windows are $[0,4]$, $[0,1]$ and $[-1,2]$ days for transfer, QR and terminal, $\mathrm{TIN}$ requires the client's TIN to equal $t(\ell)$ when a transfer carries one, and $\mathrm{AG}$ requires the agent named in the purpose (\texttt{agent A07}, \texttt{T-A07}) when there is one. The decision is
 \begin{equation}
@@ -171,7 +173,7 @@ Ground truth is required to compute precision and recall, and real company data 
 \footnotesize
 \begin{tabular}{@{}p{1.3cm}p{6.6cm}@{}}
 \toprule
-\input{generated/table_env}
+\tableinput{generated/table_env.tex}
 \bottomrule
 \end{tabular}
 \end{table}
@@ -199,7 +201,7 @@ Table~\ref{tab:acc} and Fig.~\ref{fig:acc} compare the engine with the baselines
 \toprule
 Method & Precision & Recall & $F_1$ & Automation (\%) & Manual workload (\%) & Wrong AUTO lines \\
 \midrule
-\input{generated/table_accuracy}
+\tableinput{generated/table_accuracy.tex}
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -221,11 +223,11 @@ Table~\ref{tab:bal} reports how far the computed debts are from the true debts b
 \centering
 \footnotesize
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{@{}p{2.6cm}ccc@{}}
+\begin{tabular}{@{}lccc@{}}
 \toprule
 Method & Within 1 USD (\%) & MAE (USD) & Latency (ms) \\
 \midrule
-\input{generated/table_balances}
+\tableinput{generated/table_balances.tex}
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -244,7 +246,7 @@ Table~\ref{tab:scale} and Fig.~\ref{fig:scale} show the matching latency as the 
 \toprule
 Agents & Lines & Indexed (ms) & Linear (ms) & Lines/s & Heap (MB) \\
 \midrule
-\input{generated/table_scaling}
+\tableinput{generated/table_scaling.tex}
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -276,7 +278,7 @@ Fig.~\ref{fig:stress} and Table~\ref{tab:stress} show the HTTP load ramp.
 \toprule
 Endpoint & Connections & Throughput (req/s) & p50 (ms) & p99 (ms) & Failures (\%) & Server RSS (MB) \\
 \midrule
-\input{generated/table_stress}
+\tableinput{generated/table_stress.tex}
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -305,7 +307,7 @@ Endpoint & Connections & Throughput (req/s) & p50 (ms) & p99 (ms) & Failures (\%
 \toprule
 Variant & Precision & Recall & Wrong & Queue & Manual (\%) \\
 \midrule
-\input{generated/table_ablation}
+\tableinput{generated/table_ablation.tex}
 \bottomrule
 \end{tabular}}
 \end{table}
