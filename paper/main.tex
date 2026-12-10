@@ -197,13 +197,14 @@ Table~\ref{tab:acc} and Fig.~\ref{fig:acc} compare the engine with the baselines
 \label{tab:acc}
 \centering
 \footnotesize
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lcccccc@{}}
 \toprule
 Method & Precision & Recall & $F_1$ & Automation (\%) & Manual workload (\%) & Wrong AUTO lines \\
 \midrule
 \tableinput{generated/table_accuracy.tex}
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table*}
 
 \begin{figure}[t]
@@ -303,7 +304,7 @@ Endpoint & Connections & Throughput (req/s) & p50 (ms) & p99 (ms) & Failures (\%
 \footnotesize
 \setlength{\tabcolsep}{3pt}
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{@{}p{1.9cm}ccrrc@{}}
+\begin{tabular}{@{}lccrrc@{}}
 \toprule
 Variant & Precision & Recall & Wrong & Queue & Manual (\%) \\
 \midrule
