@@ -1,0 +1,10 @@
+Team Ledgerline, SRC course project
+
+Member 1        —        team lead, architecture, web application, data layer, evaluation harness
+Member 2       —        reconciliation module (RQ1): tests of matching rules and statement import
+Member 3    —        reporting module (RQ2): ledger tests, results analysis and figures
+
+AI assistance: Claude Code (Anthropic), see docs/AI_DECLARATION.md
+
+Third-party software (see package.json): Next.js, React (MIT), Prisma (Apache-2.0),
+Zod (MIT), autocannon (MIT), tsx (MIT), TypeScript (Apache-2.0); matplotlib (PSF-based) for plots.
