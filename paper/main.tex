@@ -1,0 +1,351 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\graphicspath{{figures/}}
+
+\input{generated/macros_accuracy}
+\input{generated/macros_faults}
+\input{generated/macros_stress}
+
+\begin{document}
+
+\title{Automated Reconciliation of Multi-Channel Payments for a Wholesale Business with Field Sales Agents: Design and Empirical Evaluation of the Ledgerline MVP}
+
+\author{
+\IEEEauthorblockN{Member 1, Member 2, Member 3 (names and IDs in the course submission)}
+\IEEEauthorblockA{Affiliation withheld in the public version\\
+Team Ledgerline}
+}
+
+\maketitle
+
+\begin{abstract}
+Small and medium-sized enterprises often reconcile bank credits with the payments their field agents report in spreadsheets, where lookup formulas cannot handle repeated round amounts, provider identifiers that hide the payer, fees, or card-terminal batches. We present the minimum viable product (MVP) of Ledgerline, a web system for a wholesale business that imports bank statements with whole-file validation, reconciles every credit by channel-specific rules that match automatically only when exactly one candidate remains, and computes each agent's debt from raw records in PostgreSQL. Because ground truth is needed to measure matching quality, the evaluation uses a seeded synthetic workload that reproduces the structure observed in the company's pilot data. Over \NAccuracy{} independent synthetic months of about \SysLines{} bank lines, the engine reached a precision of \SysPrecision{} $\pm$ \SysPrecisionSD{} and a recall of \SysRecall{} $\pm$ \SysRecallSD{}, settling \SysAuto\% of the explainable credits without a person, while a spreadsheet VLOOKUP baseline reached a precision of \BaseAPrecision{} and a recall of \BaseARecall. A fault-injection sweep kept the precision above 0.99 up to 30\% injected faults of every type; an ablation identified fee modelling and booking windows as the rules that recall depends on most and the uniqueness rule as the one that keeps precision high. The engine processes a month in about \SysLatency{}~ms; under a load ramp the read endpoint sustained \StressBalPeak{} requests/s, and \StressBreakText{} The results support rule-based, abstaining reconciliation for SMEs, with usability evaluation left for the capstone.
+\end{abstract}
+
+\begin{IEEEkeywords}
+payment reconciliation, record linkage, entity matching, SME information systems, spreadsheet errors, performance evaluation
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Many SMEs keep statutory accounting in a packaged system but run management accounting in spreadsheets assembled by hand from bank statements and other exports \cite{lutfi2022erp}. Spreadsheet research has shown for decades that such workbooks contain errors in a few percent of cells \cite{panko1998spreadsheet,powell2008critical}, and an analysis of more than 15,000 real spreadsheets found errors in 24\% of those with formulas \cite{hermans2015enron}.
+
+Our setting is a wholesale business. Field sales agents sell goods to retail shops during trips and collect money in cash, by bank transfer, by QR code and by card terminal. Every non-cash payment therefore exists twice: as a line in the agent's report and as a credit in the company's bank statement. Matching the two is a record-linkage problem \cite{fellegi1969theory,elmagarmid2007duplicate,christophides2021overview} with three properties that defeat a spreadsheet lookup: amounts repeat because clients pay round sums; QR and terminal credits carry the provider's taxpayer identification number (TIN), not the client's; and the bank credits the amount net of a fee, for terminals as one batch per agent and day. In the pilot, matching by date and amount alone produced collisions in 5 of 284 payments, and 179 of 180 cash-collection credits carried the same transit TIN.
+
+\textit{Related work.} Commercial ERP systems reconcile with ordered, user-configured rules over label, partner and amount tolerance \cite{odoo18reconmodels,ms2026matchingrules}; their matching accuracy is not reported. Learned approaches handle harder cases: Munoz et al.\ use graph representation learning for one-to-many bank matches \cite{munoz2025bankrec}, and Czekaj et al.\ treat the settlement of receivables as entity matching and reach a recall above 90\% at 99\% precision \cite{czekaj2021receivables}. Both need labelled training data that a single SME does not have, and both consider one feed against open items, not several payment channels collected by agents. Because true matches are rare among candidate pairs, quality must be reported as precision and recall rather than accuracy \cite{hand2018fmeasure}. These findings justify our design: transparent rules (like the ERPs), a high-precision operating point (like \cite{czekaj2021receivables}), and evaluation against the spreadsheet practice that the system replaces, which none of the cited works do.
+
+\textit{Research questions.} Following the design-science approach \cite{hevner2004design,peffers2007dsrm}, the MVP is the artifact and the questions evaluate it against the spreadsheet baseline:
+\begin{itemize}
+\item \textbf{RQ1:} How accurately, and with how much remaining manual work, does rule-based reconciliation attribute bank credits to reported payments?
+\item \textbf{RQ2:} How correct are the agent balances that follow from the reconciliation?
+\item \textbf{RQ3:} Does the system remain fast and stable as the data volume and the request load grow, and where does it break?
+\end{itemize}
+The proposal's usability question (task time and SUS \cite{brooke1996sus,bangor2008sus,lewis2018sus}) is outside the MVP scope and is moved to the capstone (Section~\ref{sec:conclusion}).
+
+\textit{Contributions.} (i) An abstaining, channel-aware reconciliation algorithm with batch and fee handling; (ii) an MVP with whole-file import validation, a manual queue, SQL-computed balances and per-request telemetry; (iii) a reproducible evaluation harness with a ground-truth workload generator, two spreadsheet baselines, fault injection, ablation, scaling and stress tests, with all raw data in the repository. Section~\ref{sec:method} describes the method, Section~\ref{sec:results} the results and Section~\ref{sec:discussion} their interpretation.
+
+\section{Methodology}\label{sec:method}
+
+\subsection{System architecture and deployment}
+
+Fig.~\ref{fig:arch} shows the MVP. A Next.js server renders the pages and exposes API route handlers; every handler is wrapped by a telemetry function that records latency, status and process memory and turns failures into classified JSON errors (400 invalid input, 404, 409 duplicate, 503 database unavailable, 504 timeout). The algorithms live in a pure TypeScript core without I/O, so the same code runs in the server and in the offline benchmarks. A data-access layer is the only module that queries PostgreSQL~17 through Prisma. The MVP is deployed as one Node.js process next to a local PostgreSQL server on the test machine (Table~\ref{tab:env}).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=6mm, inner sep=2pt},
+  core/.style={box, fill=orange!15},
+  data/.style={box, fill=blue!10},
+  arr/.style={-{Stealth[length=1.6mm]}, thin}]
+\node[box, minimum width=2.1cm] (ui) {Browser UI\\(Next.js pages)};
+\node[box, right=4mm of ui, minimum width=2.4cm] (api) {API route handlers\\+ telemetry wrapper};
+\node[data, right=4mm of api, minimum width=1.6cm] (repo) {Data-access\\layer (Prisma)};
+\node[data, below=6mm of repo, minimum width=1.6cm] (db) {PostgreSQL 17};
+\node[core, below=6mm of api, minimum width=2.4cm] (eng) {Reconciliation\\engine (Alg.~\ref{alg:rec})};
+\node[core, left=4mm of eng, minimum width=2.1cm] (csv) {Bank CSV parser\\(whole-file check)};
+\node[core, below=4mm of eng, minimum width=2.4cm] (led) {Ledger \& metrics};
+\node[box, below=4mm of csv, minimum width=2.1cm] (tel) {Telemetry CSV\\+ live dashboard};
+\draw[arr] (ui) -- (api);
+\draw[arr] (api) -- (repo);
+\draw[arr] (repo) -- (db);
+\draw[arr] (api) -- (eng);
+\draw[arr] (api.south west) -- (csv.north east);
+\draw[arr] (eng) -- (led);
+\draw[arr] (api.south west) ++(0.1,0) |- (tel.east);
+\node[draw, dashed, rounded corners, inner sep=3pt, fit=(csv)(eng)(led), label={[font=\scriptsize]below:pure core, no I/O}] {};
+\end{tikzpicture}
+\caption{Architecture of the Ledgerline MVP. Orange: algorithmic core evaluated by RQ1--RQ3; blue: data layer. All components run in one Node.js process beside a local PostgreSQL server.}
+\label{fig:arch}
+\end{figure}
+
+\textit{Schema.} The database is in third normal form: \texttt{Agent}, \texttt{Client}, \texttt{Trip}, \texttt{Sale}, \texttt{AgentPayment} (a payment as reported, with channel), \texttt{BankLine} (one imported credit, unique \texttt{externalRef} so that re-importing a file cannot duplicate it) and \texttt{BankAllocation}, which links a bank line to the payments it settles. A unique key on \texttt{paymentId} enforces in the database that a payment is settled at most once, and one line may settle several payments (terminal batches). Amounts are stored as \texttt{BIGINT} whole sum, which is exact. An append-only \texttt{AuditEvent} table records imports, runs and manual decisions.
+
+\textit{Import.} A statement is accepted only if every line passes schema validation (TIN of nine digits, positive integer amount, no duplicate reference) and the footer reproduces the bank's own total and line count; otherwise it is rejected as a whole with line-numbered messages.
+
+\subsection{Problem formulation}
+
+Let $P$ be the reported non-cash payments, each $p$ with agent $g(p)$, client $c(p)$, channel $\mathit{ch}(p) \in \{\mathrm{TR},\mathrm{QR},\mathrm{POS}\}$, day $d(p)$ and amount $a(p)$, and let $L$ be the bank credits, each $\ell$ with day $d(\ell)$, amount $a(\ell)$, counterparty TIN $t(\ell)$ and purpose text. A \emph{candidate} $C \subseteq P$ is either a single transfer or QR payment, or the set of all terminal payments of one agent on one day. Its expected credit is
+\begin{equation}
+e(C) = \operatorname{round}\Bigl((1 - f_{\mathit{ch}(C)}) \sum_{p \in C} a(p)\Bigr),
+\end{equation}
+with fees $f_{\mathrm{TR}}=0$, $f_{\mathrm{QR}}=0.01$, $f_{\mathrm{POS}}=0.015$. The channel of a line follows from its TIN (provider or acquirer transit TIN, otherwise transfer). For a line $\ell$ and the set $U$ of already allocated payments, the feasible set is
+\begin{multline}
+\mathcal{C}(\ell) = \{\, C : \mathit{ch}(C) = \mathit{ch}(\ell),\ |e(C) - a(\ell)| \le \tau_C,\\
+d(\ell) - d(C) \in [-w^-_{\mathit{ch}}, w^+_{\mathit{ch}}],\ C \cap U = \emptyset,\ \mathrm{TIN}(C,\ell),\ \mathrm{AG}(C,\ell) \,\}
+\end{multline}
+where $\tau_C$ is $0$ for transfers and $|C|+1$ sum for fee rounding, the windows are $[0,4]$, $[0,1]$ and $[-1,2]$ days for transfer, QR and terminal, $\mathrm{TIN}$ requires the client's TIN to equal $t(\ell)$ when a transfer carries one, and $\mathrm{AG}$ requires the agent named in the purpose (\texttt{agent A07}, \texttt{T-A07}) when there is one. The decision is
+\begin{equation}
+\delta(\ell) = \begin{cases} \text{AUTO}(C) & |\mathcal{C}(\ell)| = 1,\ \mathcal{C}(\ell)=\{C\}\\ \text{QUEUE} & |\mathcal{C}(\ell)| > 1\\ \text{UNMATCHED} & |\mathcal{C}(\ell)| = 0. \end{cases}
+\end{equation}
+The objective is to maximise recall subject to a precision of at least 0.98, because a wrong automatic match silently moves money between agents, while a queued line only costs a person's look \cite{czekaj2021receivables}.
+
+\begin{algorithm}[t]
+\caption{Abstaining channel-aware reconciliation}\label{alg:rec}
+\begin{algorithmic}[1]
+\Require reported payments $P$, bank credits $L$ sorted by day, client TINs, agent codes
+\Ensure a decision $\delta(\ell)$ for every $\ell \in L$
+\State $\mathcal{K} \gets$ singletons of TR/QR payments $\cup$ POS batches by (agent, day) \Comment{$O(|P|)$}
+\State $H \gets$ hash map $e(C) \mapsto \{C\}$ for all $C \in \mathcal{K}$; \ $U \gets \emptyset$
+\For{$\ell \in L$}
+  \State $\mathit{ch} \gets \textsc{Channel}(t(\ell))$; \ $g \gets \textsc{AgentCode}(\ell)$
+  \State $F \gets \bigcup_{\Delta=-6}^{6} H[a(\ell)+\Delta]$ \Comment{blocking}
+  \State keep $C \in F$ with channel $\mathit{ch}$, $|e(C)-a(\ell)| \le \tau_C$, $C \cap U = \emptyset$, day in window
+  \If{$g \neq \bot$} keep $C$ with agent $g$ \EndIf
+  \If{$\mathit{ch} = \mathrm{TR} \wedge t(\ell) \neq \bot$} keep $C$ with client TIN $t(\ell)$ \EndIf
+  \If{$|F| = 1$} $\delta(\ell) \gets \text{AUTO}(C)$; \ $U \gets U \cup C$
+  \ElsIf{$|F| > 1$} $\delta(\ell) \gets \text{QUEUE}$ with candidates $F$
+  \Else{} $\delta(\ell) \gets \text{UNMATCHED}$
+  \EndIf
+\EndFor
+\State \Return $\delta$ \Comment{time $O(|P| + |L|\,k)$, space $O(|P|)$}
+\end{algorithmic}
+\end{algorithm}
+
+Algorithm~\ref{alg:rec} implements this rule; $k$ is the number of candidates in the probed hash buckets. Without the index every line scans all candidates, $O(|P|\,|L|)$; this \emph{linear-scan} variant gives identical decisions (checked by a unit test) and serves as the ablation of blocking. Fig.~\ref{fig:flow} shows the runtime path of a reconciliation request.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize, node distance=3.2mm,
+  st/.style={draw, rounded corners=2pt, align=center, minimum width=3.3cm, minimum height=5mm, inner sep=2pt},
+  dec/.style={draw, diamond, aspect=2.4, align=center, inner sep=0.5pt},
+  arr/.style={-{Stealth[length=1.5mm]}, thin}]
+\node[st] (a) {POST /api/reconcile};
+\node[st, below=of a] (b) {Load open lines, free payments (SQL)};
+\node[st, below=of b] (c) {Build candidates and hash index};
+\node[dec, below=of c] (d) {$|\mathcal{C}(\ell)|$?};
+\node[st, below left=4mm and -14mm of d, minimum width=1.5cm] (e) {AUTO\\allocate};
+\node[st, below=4mm of d, minimum width=1.4cm] (f) {QUEUE};
+\node[st, below right=4mm and -14mm of d, minimum width=1.5cm] (g) {UNMATCHED};
+\node[st, below=4mm of f] (h) {One transaction: statuses, allocations, audit};
+\node[st, below=of h] (i) {JSON with timings; telemetry record};
+\draw[arr] (a) -- (b); \draw[arr] (b) -- (c); \draw[arr] (c) -- (d);
+\draw[arr] (d) -- node[left, font=\tiny] {1} (e);
+\draw[arr] (d) -- node[right, font=\tiny] {$>$1} (f);
+\draw[arr] (d) -- node[right, font=\tiny] {0} (g);
+\draw[arr] (e) |- (h); \draw[arr] (f) -- (h); \draw[arr] (g) |- (h);
+\draw[arr] (h) -- (i);
+\draw[arr] (d.east) -- ++(1.9,0) node[above, font=\tiny, pos=0.6] {next $\ell$} |- (c.east);
+\end{tikzpicture}
+\caption{Runtime path of a reconciliation request. Any exception is classified by the telemetry wrapper and returned as a JSON error; the transaction is rolled back.}
+\label{fig:flow}
+\end{figure}
+
+\subsection{Balances}
+
+Agent $a$'s debt is the value of goods sold minus the money confirmed to have reached the company:
+\begin{equation}
+D_a = \sum_{s \in S_a} a(s) - \sum_{p \in P^{\mathrm{cash}}_a} a(p) - \sum_{p \in P_a \cap A} a(p),
+\end{equation}
+where $A$ is the set of payments allocated to a bank line. The system computes $D_a$ with one SQL aggregation per table; the true debt $D_a^{*}$ uses the payments that really settled, with their true amounts.
+
+\subsection{Metrics}
+
+A predicted pair is $(\ell, p)$ with $p \in C$ for an AUTO decision; $T$ is the set of true pairs. Then precision $= |T \cap \hat{T}| / |\hat{T}|$, recall $= |T \cap \hat{T}|/|T|$ and $F_1 = 2PR/(P+R)$ \cite{hand2018fmeasure}. The \emph{automation rate} is the share of lines with a true counterpart that were settled AUTO and completely correctly; the \emph{manual workload} is the share of all lines with status QUEUE or UNMATCHED, i.e.\ the lines a person must open. For RQ2 we report the share of agents with $|D_a - D_a^{*}| < 1$~USD (at 12,800 sum/USD) and the mean absolute error in USD. For RQ3 we measure the engine's wall-clock latency, its throughput in lines per second and the heap growth, and, end to end over HTTP, throughput (requests/s), p50 and p99 latency, the failure rate (errors, timeouts and non-2xx responses) and the server's resident memory.
+
+\subsection{Baselines}
+
+The finance team's workbook looked bank lines up in the agents' reports with VLOOKUP. We implement this practice faithfully as two baselines: \emph{VLOOKUP(amount)}, the key used in the workbook, and \emph{VLOOKUP(date+amount)}, a stricter variant. Like the formula, both return the first row with the key, do not know which rows were already used, and do not see fees or batches; every line without a hit is matched by hand. The baselines have no tunable parameters, so the comparison needs no tuning. For the scaling study the linear-scan engine is a second, algorithmic baseline.
+
+\subsection{Workload and experimental setup}
+
+Ground truth is required to compute precision and recall, and real company data may not leave the company. We therefore use a seeded generator that reproduces the structure of the pilot data: 40 agents with 12 client shops each over 60 days; trips of 7--14 days; sale amounts of about 6--108 M sum; 60\% of instalments rounded to 0.5 M sum; channel mix 35/30/20/15\% cash/transfer/QR/terminal; 20\% of clients without a TIN. Default fault rates per non-cash payment are: amount typo in the report 1\%, late booking 2\%, transfer without TIN 10\%, payment not reported 1\%, reported but never paid 1\%, and 3\% extra unrelated credits. A default month has about \SysLines{} bank lines and 4,500 reported payments.
+
+\begin{table}[t]
+\caption{Test environment}
+\label{tab:env}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{1.3cm}p{6.6cm}@{}}
+\toprule
+\input{generated/table_env}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Each RQ maps to a metric, an experiment and a baseline:
+\begin{itemize}
+\item RQ1 $\rightarrow$ precision, recall, automation, manual workload $\rightarrow$ 30 seeds of the default workload $\rightarrow$ both VLOOKUP baselines.
+\item RQ2 $\rightarrow$ balances within 1 USD, MAE $\rightarrow$ same runs $\rightarrow$ balances from the baseline matches.
+\item RQ3 $\rightarrow$ latency, throughput, memory, failure rate $\rightarrow$ scaling (7 sizes from 10 to 640 agents, 10 runs each) and an HTTP stress ramp (connections doubled from 1 to 1024 for the read endpoint and to 256 for the reconciliation endpoint, 10 s per step, then a recovery step at 1 connection, repeated \NStress{} times) $\rightarrow$ linear-scan engine and VLOOKUP.
+\end{itemize}
+Two diagnostic experiments complete the plan: a fault-injection sweep in which one fault type at a time is raised from 0 to 30\% with all others off (10 seeds per level), and an ablation in which one rule is switched off at a time (30 seeds). Timings are taken after a warm-up run; heap is measured after a forced garbage collection. We report mean $\pm$ sample standard deviation over $n$ runs. The harness (\texttt{npm run bench:all}) runs the tests, all experiments and the plots with one command and writes every raw measurement to \texttt{results/}; the server additionally logs every request to a telemetry CSV.
+
+\section{Results}\label{sec:results}
+
+\subsection{Matching accuracy and manual workload (RQ1)}
+
+Table~\ref{tab:acc} and Fig.~\ref{fig:acc} compare the engine with the baselines over \NAccuracy{} synthetic months.
+
+\begin{table*}[t]
+\caption{Reconciliation quality over \NAccuracy{} synthetic months (mean $\pm$ SD)}
+\label{tab:acc}
+\centering
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Method & Precision & Recall & $F_1$ & Automation (\%) & Manual workload (\%) & Wrong AUTO lines \\
+\midrule
+\input{generated/table_accuracy}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_accuracy}
+\caption{Precision, recall, $F_1$ and automation rate of the engine and the spreadsheet baselines (error bars: SD over \NAccuracy{} runs).}
+\label{fig:acc}
+\end{figure}
+
+\subsection{Balance correctness (RQ2)}
+
+Table~\ref{tab:bal} reports how far the computed debts are from the true debts before any manual work, together with the engine's latency on one month.
+
+\begin{table}[t]
+\caption{Agent balances before manual resolution, and matching latency (mean $\pm$ SD, $n=\NAccuracy$)}
+\label{tab:bal}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{2.6cm}ccc@{}}
+\toprule
+Method & Within 1 USD (\%) & MAE (USD) & Latency (ms) \\
+\midrule
+\input{generated/table_balances}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Scalability (RQ3)}
+
+Table~\ref{tab:scale} and Fig.~\ref{fig:scale} show the matching latency as the workload grows.
+
+\begin{table}[t]
+\caption{Scaling of the engine (10 runs per size, mean $\pm$ SD)}
+\label{tab:scale}
+\centering
+\footnotesize
+\begin{tabular}{@{}rrccrr@{}}
+\toprule
+Agents & Lines & Indexed (ms) & Linear (ms) & Lines/s & Heap (MB) \\
+\midrule
+\input{generated/table_scaling}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_scaling}
+\caption{Matching latency versus workload size (log--log). The linear scan was stopped at 160 agents.}
+\label{fig:scale}
+\end{figure}
+
+\subsection{Stress test (RQ3)}
+
+Fig.~\ref{fig:stress} and Table~\ref{tab:stress} show the HTTP load ramp.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_stress}
+\caption{Load ramp over HTTP: throughput (left axis) and p99 latency (right axis, log) per number of concurrent connections, mean $\pm$ SD over \NStress{} repetitions.}
+\label{fig:stress}
+\end{figure*}
+
+\begin{table*}[t]
+\caption{Stress ramp per step (\NStress{} repetitions, 10 s per step)}
+\label{tab:stress}
+\centering
+\footnotesize
+\begin{tabular}{@{}lrcrcrr@{}}
+\toprule
+Endpoint & Connections & Throughput (req/s) & p50 (ms) & p99 (ms) & Failures (\%) & Server RSS (MB) \\
+\midrule
+\input{generated/table_stress}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Diagnostic experiments}
+
+\textit{Fault injection.} Fig.~\ref{fig:faults} shows precision and recall as one fault type is raised from 0 to 30\%. At 30\%, the engine's precision was \FaultAmountTypoP{} (amount typos), \FaultLateBookingP{} (late booking), \FaultMissingTinP{} (missing TIN), \FaultUnreportedP{} (unreported payments), \FaultPhantomP{} (never paid) and \FaultUnrelatedP{} (unrelated credits); recall was \FaultAmountTypoR, \FaultLateBookingR, \FaultMissingTinR, \FaultUnreportedR, \FaultPhantomR{} and \FaultUnrelatedR{} respectively.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_faults}
+\caption{Fault injection: one fault type at a time, 10 seeds per level (mean $\pm$ SD). Blue: engine; red: VLOOKUP(amount). Dashed: precision; solid: recall.}
+\label{fig:faults}
+\end{figure*}
+
+\textit{Ablation.} Table~\ref{tab:abl} removes one rule at a time.
+
+\begin{table}[t]
+\caption{Ablation: one rule removed at a time (30 seeds, mean $\pm$ SD)}
+\label{tab:abl}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{1.9cm}ccrrc@{}}
+\toprule
+Variant & Precision & Recall & Wrong & Queue & Manual (\%) \\
+\midrule
+\input{generated/table_ablation}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}\label{sec:discussion}
+
+\textit{RQ1.} The engine matched with a precision of \SysPrecision{} and settled \SysAuto\% of explainable credits automatically, leaving \SysManual\% of lines for a person; VLOOKUP(amount) left \BaseAManual\% and was wrong on about a third of its hits. The reason is structural, not a matter of tuning: the formula returns the first row with a repeated round amount and can reuse it, it cannot recognise a fee-netted QR credit, and it can never match a terminal batch, which is a sum of several reported payments. The ablation confirms the mechanism: without the fee model recall fell to about 0.44, without booking windows to about 0.84 and without batching to about 0.87, whereas removing the uniqueness rule raised recall slightly but multiplied the wrong automatic matches roughly twelvefold. Abstention is therefore what buys precision, and the manual queue is its price. TIN and agent-code rules mainly turn queued lines into automatic ones. Residual recall loss at zero faults comes from true ties (two clients paying the same round sum in the same window), which are correctly queued.
+
+\textit{RQ2.} Balances inherit the reconciliation. Because a single unexplained credit is enough to put an agent's debt off by more than a dollar, almost no balance is exact before manual work for either method (Table~\ref{tab:bal}); the difference is the size of the error, about \SysBalMAE~USD per agent for the system against \BaseABalMAE~USD for VLOOKUP(amount). After the queue is worked through, the remaining differences are caused by source-data faults (unreported or mistyped payments), which is the distinction the proposal planned to draw with the data-quality dimensions of Wang and Strong \cite{wang1996beyond}.
+
+\textit{RQ3.} One month takes about \SysLatency~ms to match, and the hash index is 14 to 41 times faster than the linear scan at 40--160 agents (Table~\ref{tab:scale}). Growth is still faster than linear (roughly $\times$3.8 per doubling at the largest sizes) because equal round amounts accumulate in the same buckets as data grow, so $k$ in $O(|L|k)$ is not constant; a secondary index on the booking day would bound it. Under load, \StressDiscussion{}
+
+\textit{Fault sensitivity.} Precision stayed above 0.99 for every fault type up to 30\%, because a damaged record usually loses its only candidate and falls into the queue instead of being matched wrongly. Recall is sensitive to the faults that remove the true candidate: amount typos and late bookings. Unreported payments and unrelated credits are the faults that produce wrong matches, since an unexplained credit can meet a coincidental unique candidate; these are the cases that a person must review.
+
+\textit{Limitations and threats to validity.} \emph{External:} all results come from a synthetic workload. Its parameters follow the pilot observations, but real data may contain patterns the generator lacks (split payments across agents, reversals). The findings show how the algorithm behaves under controlled conditions, not its accuracy at the company. \emph{Internal:} the generator and the engine were written by the same team, so the generator could favour the engine's rules; the baselines, the fault sweep and the ablation partly expose this, and the planned evaluation on labelled company data addresses it. \emph{Construct:} the manual workload counts lines, not minutes of human effort; the baseline models the lookup step of the spreadsheet process, not the expertise of the finance staff, who resolve many collisions from context. The stress test ran client and server on one machine, so the client competes for CPU.
+
+\section{Conclusion and Future Work}\label{sec:conclusion}
+
+The MVP answers the three questions on a controlled workload. RQ1: rule-based reconciliation that abstains on ambiguity reached a precision of \SysPrecision{} and a recall of \SysRecall, against \BaseAPrecision{} and \BaseARecall{} for the spreadsheet lookup, and reduced the lines needing a person from \BaseAManual\% to \SysManual\%. RQ2: balance errors before manual work fell by an order of magnitude, and the remaining errors trace back to faults in the source data. RQ3: a month is matched in milliseconds, and the load ramp located the limits of a single server process (\StressConclusion). Out of scope here and planned for the capstone (Spring 2027) are the evaluation on labelled company data, the usability study with SUS that the proposal described, a day-bucketed index, and learned ranking of queued candidates.
+
+\section*{Data, code and AI use}
+
+The repository contains the code, tests, harness, raw telemetry and the scripts that produce every table and figure of this paper. Generative AI (Claude Code, Anthropic) was used for code, benchmark scripts and drafting of this paper; the authors reviewed the output, ran all experiments and are responsible for the content.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
