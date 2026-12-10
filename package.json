@@ -15,8 +15,8 @@
     "setup": "prisma migrate deploy && prisma generate && tsx scripts/seed.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include=src/**/*.ts tests/*.test.ts",
-    "bench:accuracy": "tsx benchmarks/accuracy.ts",
-    "bench:scaling": "tsx benchmarks/scaling.ts",
+    "bench:accuracy": "node --expose-gc --import tsx benchmarks/accuracy.ts",
+    "bench:scaling": "node --expose-gc --import tsx benchmarks/scaling.ts",
     "bench:faults": "tsx benchmarks/fault_injection.ts",
     "bench:ablation": "tsx benchmarks/ablation.ts",
     "bench:stress": "tsx benchmarks/stress.ts",
@@ -32,6 +32,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@types/autocannon": "^7.12.7",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -40,5 +41,7 @@
     "tsx": "^4.23.0",
     "typescript": "^5"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  }
 }

@@ -1,0 +1,12 @@
+{
+  "capturedAt": "2026-12-10T18:37:14.949Z",
+  "os": "Windows_NT 10.0.26300 (x64)",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
+  "logicalCores": 12,
+  "totalMemoryGb": 15.8,
+  "node": "v22.23.2",
+  "postgres": "psql (PostgreSQL) 17.11",
+  "next": "16.5.1",
+  "prisma": "6.19.3",
+  "network": "loopback (client and server on the same machine)"
+}
