@@ -1,8 +1,8 @@
-Team Ledgerline, SRC course project
+Team Ledgerline (three students; names and IDs are in the course submission), SRC course project
 
-Member 1        —        team lead, architecture, web application, data layer, evaluation harness
-Member 2       —        reconciliation module (RQ1): tests of matching rules and statement import
-Member 3    —        reporting module (RQ2): ledger tests, results analysis and figures
+Member 1   team lead, architecture, web application, data layer, evaluation harness
+Member 2   reconciliation module (RQ1): tests of matching rules and statement import
+Member 3   reporting module (RQ2): ledger tests, results analysis and figures
 
 AI assistance: Claude Code (Anthropic), see docs/AI_DECLARATION.md
 
