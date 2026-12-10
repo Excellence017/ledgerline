@@ -2,6 +2,8 @@
 
 SRC final project, Team Ledgerline: Member 1, Member 2, Member 3 (names and IDs in the course submission).
 
+> **Public, anonymised version.** Team names, IDs, affiliation and the brand name of the original business are removed here; the submitted paper and slides carry the full author information. Code, data, results and history are otherwise identical.
+
 > **Synthetic data only.** This repository is a reduced demonstration version (MVP) of the Ledgerline system.
 > It contains no real company data: every agent, client, amount and identifier is produced by a seeded generator (`src/core/generator.ts`).
 
