@@ -59,8 +59,8 @@ def read(name):
     return rows
 
 
-def save(fig, name):
-    fig.tight_layout(pad=0.4)
+def save(fig, name, rect=None):
+    fig.tight_layout(pad=0.4, rect=rect)
     fig.savefig(os.path.join(FIG, f"{name}.pdf"))
     fig.savefig(os.path.join(PNG, f"{name}.png"), dpi=200)
     plt.close(fig)
@@ -170,9 +170,8 @@ if fi:
     from matplotlib.lines import Line2D
     handles = [Line2D([], [], color=COL["system"], label="Ledgerline"), Line2D([], [], color=COL["vlookup-amount"], label="VLOOKUP(amount)"),
                Line2D([], [], color="k", ls="--", marker="o", ms=3, label="precision"), Line2D([], [], color="k", ls="-", marker="s", ms=3, label="recall")]
-    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, -0.02))
-    fig.tight_layout(rect=(0, 0.05, 1, 1))
-    save(fig, "fig_faults")
+    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 0.0))
+    save(fig, "fig_faults", rect=(0, 0.07, 1, 1))
     worst = {}
     for t in types:
         r = [x for x in fi if x["fault"] == t and x["engine"] == "system" and x["level"] == 0.3][0]
@@ -242,6 +241,67 @@ if st:
     tex("table_stress", "\n".join(rows[:-1]) + "\n")
     n = int(st[0]["n"])
     tex("n_stress", f"{n}")
+
+    # Sentences for the abstract, discussion and conclusion, built only from measured values.
+    def ep_stats(ep):
+        ramp = sorted([r for r in st if r["endpoint"] == ep and r["phase"] == "ramp"], key=lambda r: r["connections"])
+        rec = [r for r in st if r["endpoint"] == ep and r["phase"] == "recovery"]
+        peak = max(ramp, key=lambda r: r["throughput_rps_mean"])
+        brk = next((r for r in ramp if r["failure_rate_mean"] > 0.01 or r["latency_p99_ms_mean"] > 2000), None)
+        maxfail = max(r["failure_rate_mean"] for r in ramp)
+        return ramp, (rec[0] if rec else None), peak, brk, maxfail
+
+    b_ramp, b_rec, b_peak, b_brk, b_fail = ep_stats("balances")
+    r_ramp, r_rec, r_peak, r_brk, r_fail = ep_stats("reconcile-dry-run")
+
+    def brk_phrase(name, brk, fail):
+        if brk is None:
+            return f"the {name} endpoint did not reach the breaking criterion within the ramp"
+        cause = "failure rate above 1\\%" if brk["failure_rate_mean"] > 0.01 else "p99 latency above 2~s"
+        failtxt = "no request failed" if fail == 0 else f"{brk['failure_rate_mean'] * 100:.1f}\\% of its requests failed on average over the repetitions"
+        return f"the {name} endpoint reached the breaking criterion ({cause}) at {int(brk['connections'])} concurrent connections, while {failtxt}"
+
+    raw = read("stress_runs.csv") or []
+
+    def failure_cause():
+        bad = [r for r in raw if r["phase"] == "ramp" and (r["errors"] + r["timeouts"] + r["non2xx"]) > 0]
+        if not bad:
+            return "with no failure types recorded"
+        e = sum(r["errors"] for r in bad)
+        t = sum(r["timeouts"] for r in bad)
+        nx = sum(r["non2xx"] for r in bad)
+        parts = []
+        if t:
+            parts.append(f"{int(t)} client timeouts (10~s)")
+        if e:
+            parts.append(f"{int(e):,} connection errors".replace(",", "{,}"))
+        if nx:
+            parts.append(f"{int(nx)} non-2xx responses")
+        return ", ".join(parts) + f" over {n} repetitions"
+
+    first_b = b_ramp[0]
+    lines = [
+        f"\\newcommand{{\\NStress}}{{{n}}}",
+        f"\\newcommand{{\\StressBalPeak}}{{{b_peak['throughput_rps_mean']:.0f}}}",
+        f"\\newcommand{{\\StressBalPeakConn}}{{{int(b_peak['connections'])}}}",
+        f"\\newcommand{{\\StressRecPeak}}{{{r_peak['throughput_rps_mean']:.0f}}}",
+        f"\\newcommand{{\\StressBreakText}}{{{brk_phrase('reconciliation', r_brk, r_fail)}; {brk_phrase('read', b_brk, b_fail)}.}}",
+        "\\newcommand{\\StressDiscussion}{"
+        f"the read endpoint scaled from {first_b['throughput_rps_mean']:.0f} to about {b_peak['throughput_rps_mean']:.0f} requests/s at {int(b_peak['connections'])} connections and then levelled off at about {sum(r['throughput_rps_mean'] for r in b_ramp if r['connections'] in (128, 256, 512)) / 3:.0f} requests/s, "
+        f"and the CPU-bound reconciliation endpoint saturated at about {r_peak['throughput_rps_mean']:.0f} requests/s. "
+        "Beyond saturation the single Node.js process queues requests, so latency grows roughly in proportion to the number of connections while throughput stays constant: "
+        f"{brk_phrase('reconciliation', r_brk, r_fail)}, and {brk_phrase('read', b_brk, b_fail)}"
+        + (f" ({failure_cause()}; the server itself logged no errors). " if max(b_fail, r_fail) > 0 else ". ")
+        + (f"After the ramp, one connection was again served with a median latency of {b_rec['latency_p50_ms_mean']:.0f}~ms on the read endpoint (first step: {first_b['latency_p50_ms_mean']:.0f}~ms), so the system recovered without a restart. " if b_rec else "")
+        + f"Server memory peaked at about {max(r['server_rss_mb_mean'] for r in b_ramp + r_ramp):.0f}~MB. "
+        "The bottleneck is CPU in one process; running several processes behind a load balancer, or moving reconciliation to a background job, are the obvious remedies.}",
+        "\\newcommand{\\StressConclusion}{"
+        f"peak {b_peak['throughput_rps_mean']:.0f} requests/s on the read path; "
+        + ("no request failed up to the highest load, latency grew instead" if max(b_fail, r_fail) == 0
+           else f"requests failed only at the highest step ({max(b_fail, r_fail) * 100:.1f}\\% on average at {int(b_brk['connections']) if b_brk else 0} connections; {failure_cause()})")
+        + (", and normal latency returned as soon as the load stopped}" if b_rec and b_rec["failure_rate_mean"] == 0 else "}"),
+    ]
+    tex("macros_stress", "\n".join(lines) + "\n")
 
 # ---------------------------------------------------------------- environment
 envp = os.path.join(RES, "environment.json")

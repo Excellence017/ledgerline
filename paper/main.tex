@@ -9,7 +9,7 @@
 \usepackage{xcolor}
 \usepackage{url}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usetikzlibrary{arrows.meta,shapes.geometric}
 \graphicspath{{figures/}}
 
 \input{generated/macros_accuracy}
@@ -62,30 +62,8 @@ Fig.~\ref{fig:arch} shows the MVP. A Next.js server renders the pages and expose
 
 \begin{figure}[t]
 \centering
-\begin{tikzpicture}[
-  font=\scriptsize,
-  box/.style={draw, rounded corners=2pt, align=center, minimum height=6mm, inner sep=2pt},
-  core/.style={box, fill=orange!15},
-  data/.style={box, fill=blue!10},
-  arr/.style={-{Stealth[length=1.6mm]}, thin}]
-\node[box, minimum width=2.1cm] (ui) {Browser UI\\(Next.js pages)};
-\node[box, right=4mm of ui, minimum width=2.4cm] (api) {API route handlers\\+ telemetry wrapper};
-\node[data, right=4mm of api, minimum width=1.6cm] (repo) {Data-access\\layer (Prisma)};
-\node[data, below=6mm of repo, minimum width=1.6cm] (db) {PostgreSQL 17};
-\node[core, below=6mm of api, minimum width=2.4cm] (eng) {Reconciliation\\engine (Alg.~\ref{alg:rec})};
-\node[core, left=4mm of eng, minimum width=2.1cm] (csv) {Bank CSV parser\\(whole-file check)};
-\node[core, below=4mm of eng, minimum width=2.4cm] (led) {Ledger \& metrics};
-\node[box, below=4mm of csv, minimum width=2.1cm] (tel) {Telemetry CSV\\+ live dashboard};
-\draw[arr] (ui) -- (api);
-\draw[arr] (api) -- (repo);
-\draw[arr] (repo) -- (db);
-\draw[arr] (api) -- (eng);
-\draw[arr] (api.south west) -- (csv.north east);
-\draw[arr] (eng) -- (led);
-\draw[arr] (api.south west) ++(0.1,0) |- (tel.east);
-\node[draw, dashed, rounded corners, inner sep=3pt, fit=(csv)(eng)(led), label={[font=\scriptsize]below:pure core, no I/O}] {};
-\end{tikzpicture}
-\caption{Architecture of the Ledgerline MVP. Orange: algorithmic core evaluated by RQ1--RQ3; blue: data layer. All components run in one Node.js process beside a local PostgreSQL server.}
+\includegraphics[width=\columnwidth]{fig_architecture}
+\caption{Architecture of the Ledgerline MVP. Orange: pure TypeScript core evaluated by RQ1--RQ3 (no I/O, also used by the benchmarks); blue: data layer. All components run in one Node.js process beside a local PostgreSQL server.}
 \label{fig:arch}
 \end{figure}
 
@@ -137,28 +115,32 @@ Algorithm~\ref{alg:rec} implements this rule; $k$ is the number of candidates in
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}[
-  font=\scriptsize, node distance=3.2mm,
-  st/.style={draw, rounded corners=2pt, align=center, minimum width=3.3cm, minimum height=5mm, inner sep=2pt},
-  dec/.style={draw, diamond, aspect=2.4, align=center, inner sep=0.5pt},
+  font=\scriptsize,
+  st/.style={draw, rounded corners=2pt, align=center, minimum height=5mm, inner sep=2pt},
+  dec/.style={draw, diamond, aspect=2.2, align=center, inner sep=0.5pt},
   arr/.style={-{Stealth[length=1.5mm]}, thin}]
-\node[st] (a) {POST /api/reconcile};
-\node[st, below=of a] (b) {Load open lines, free payments (SQL)};
-\node[st, below=of b] (c) {Build candidates and hash index};
-\node[dec, below=of c] (d) {$|\mathcal{C}(\ell)|$?};
-\node[st, below left=4mm and -14mm of d, minimum width=1.5cm] (e) {AUTO\\allocate};
-\node[st, below=4mm of d, minimum width=1.4cm] (f) {QUEUE};
-\node[st, below right=4mm and -14mm of d, minimum width=1.5cm] (g) {UNMATCHED};
-\node[st, below=4mm of f] (h) {One transaction: statuses, allocations, audit};
-\node[st, below=of h] (i) {JSON with timings; telemetry record};
-\draw[arr] (a) -- (b); \draw[arr] (b) -- (c); \draw[arr] (c) -- (d);
-\draw[arr] (d) -- node[left, font=\tiny] {1} (e);
-\draw[arr] (d) -- node[right, font=\tiny] {$>$1} (f);
-\draw[arr] (d) -- node[right, font=\tiny] {0} (g);
-\draw[arr] (e) |- (h); \draw[arr] (f) -- (h); \draw[arr] (g) |- (h);
+\node[st, minimum width=4.6cm] (a) at (0,0) {POST /api/reconcile (validated with a schema)};
+\node[st, minimum width=4.6cm] (b) at (0,-0.85) {Load open lines and free payments (SQL)};
+\node[st, minimum width=4.6cm] (c) at (0,-1.7) {Build candidates and hash index};
+\node[dec] (d) at (0,-2.75) {$|\mathcal{C}(\ell)|$ ?};
+\node[st, minimum width=1.5cm] (e) at (-2.2,-3.9) {AUTO: allocate};
+\node[st, minimum width=1.5cm] (f) at (0,-3.9) {QUEUE};
+\node[st, minimum width=1.5cm] (g) at (2.2,-3.9) {UNMATCHED};
+\node[st, minimum width=4.6cm] (h) at (0,-4.85) {One transaction: statuses, allocations, audit};
+\node[st, minimum width=4.6cm] (i) at (0,-5.7) {JSON answer with timings; telemetry record};
+\draw[arr] (a) -- (b);
+\draw[arr] (b) -- (c);
+\draw[arr] (c) -- (d);
+\draw[arr] (d.west) -| node[above, pos=0.25] {$=1$} (e.north);
+\draw[arr] (d.south) -- node[right] {$>1$} (f.north);
+\draw[arr] (d.east) -| node[above, pos=0.25] {$=0$} (g.north);
+\draw[arr] (e.south) -- (e.south |- h.north);
+\draw[arr] (f.south) -- (h.north);
+\draw[arr] (g.south) -- (g.south |- h.north);
 \draw[arr] (h) -- (i);
-\draw[arr] (d.east) -- ++(1.9,0) node[above, font=\tiny, pos=0.6] {next $\ell$} |- (c.east);
+\draw[arr, dashed] (g.east) -- ++(0.35,0) |- node[pos=0.25, left, align=right] {next\\line $\ell$} (c.east);
 \end{tikzpicture}
-\caption{Runtime path of a reconciliation request. Any exception is classified by the telemetry wrapper and returned as a JSON error; the transaction is rolled back.}
+\caption{Runtime path of a reconciliation request; the decision is repeated for every bank line $\ell$. Any exception is classified by the telemetry wrapper and returned as a JSON error, and the transaction is rolled back.}
 \label{fig:flow}
 \end{figure}
 
@@ -238,13 +220,14 @@ Table~\ref{tab:bal} reports how far the computed debts are from the true debts b
 \label{tab:bal}
 \centering
 \footnotesize
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}p{2.6cm}ccc@{}}
 \toprule
 Method & Within 1 USD (\%) & MAE (USD) & Latency (ms) \\
 \midrule
 \input{generated/table_balances}
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table}
 
 \subsection{Scalability (RQ3)}
@@ -256,13 +239,14 @@ Table~\ref{tab:scale} and Fig.~\ref{fig:scale} show the matching latency as the 
 \label{tab:scale}
 \centering
 \footnotesize
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}rrccrr@{}}
 \toprule
 Agents & Lines & Indexed (ms) & Linear (ms) & Lines/s & Heap (MB) \\
 \midrule
 \input{generated/table_scaling}
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table}
 
 \begin{figure}[t]
@@ -316,13 +300,14 @@ Endpoint & Connections & Throughput (req/s) & p50 (ms) & p99 (ms) & Failures (\%
 \centering
 \footnotesize
 \setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}p{1.9cm}ccrrc@{}}
 \toprule
 Variant & Precision & Recall & Wrong & Queue & Manual (\%) \\
 \midrule
 \input{generated/table_ablation}
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table}
 
 \section{Discussion}\label{sec:discussion}
