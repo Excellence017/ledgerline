@@ -1,0 +1,44 @@
+{
+  "name": "ledgerline-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ledgerline Demo: rule-based payment reconciliation and agent ledger for a wholesale business with field sales agents (SRC final MVP, synthetic data only)",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "tsx scripts/seed.ts",
+    "setup": "prisma migrate deploy && prisma generate && tsx scripts/seed.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include=src/**/*.ts tests/*.test.ts",
+    "bench:accuracy": "tsx benchmarks/accuracy.ts",
+    "bench:scaling": "tsx benchmarks/scaling.ts",
+    "bench:faults": "tsx benchmarks/fault_injection.ts",
+    "bench:ablation": "tsx benchmarks/ablation.ts",
+    "bench:stress": "tsx benchmarks/stress.ts",
+    "bench:offline": "npm run bench:accuracy && npm run bench:scaling && npm run bench:faults && npm run bench:ablation",
+    "bench:all": "tsx benchmarks/run_all.ts",
+    "plots": "python benchmarks/plots.py"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "next": "16.5.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "autocannon": "^8",
+    "prisma": "6.19.3",
+    "tsx": "^4.23.0",
+    "typescript": "^5"
+  },
+  "engines": { "node": ">=22" }
+}

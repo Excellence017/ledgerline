@@ -1,0 +1,7 @@
+external_ref,day,amount,counterparty_tin,purpose
+ACC1|0|000674|300000001|C|16335000,0,16335000,12AB,"QR payment via provider, ref 354747"
+ACC1|0|001702|-|C|70326000,0,70326000,,Payment for goods
+ACC1|0|002783|-|C|54000000,0,54000000,,Interest on balance
+ACC1|0|002784|209744780|C|45073000,0,45073000,209744780,Interest on balance
+ACC1|1|000535|300000001|C|35094510,1,35094510,300000001,"QR payment via provider, ref 860156"
+#TOTAL,220829510,5

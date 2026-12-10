@@ -1,0 +1,127 @@
+// Ledgerline Demo schema (3NF). Money is stored as BIGINT whole Uzbek sum (UZS): exact, no rounding.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Channel {
+  CASH
+  TRANSFER
+  QR
+  TERMINAL
+}
+
+enum MatchStatus {
+  AUTO
+  MANUAL
+}
+
+model Agent {
+  id       String         @id
+  code     String         @unique
+  name     String
+  region   String
+  clients  Client[]
+  trips    Trip[]
+  sales    Sale[]
+  payments AgentPayment[]
+}
+
+model Client {
+  id       String         @id
+  name     String
+  tin      String?
+  agentId  String
+  agent    Agent          @relation(fields: [agentId], references: [id])
+  sales    Sale[]
+  payments AgentPayment[]
+
+  @@index([tin])
+}
+
+model Trip {
+  id       String         @id
+  agentId  String
+  agent    Agent          @relation(fields: [agentId], references: [id])
+  startDay Int
+  endDay   Int
+  sales    Sale[]
+  payments AgentPayment[]
+
+  @@index([agentId])
+}
+
+model Sale {
+  id       String @id
+  tripId   String
+  trip     Trip   @relation(fields: [tripId], references: [id])
+  agentId  String
+  agent    Agent  @relation(fields: [agentId], references: [id])
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id])
+  day      Int
+  amount   BigInt
+
+  @@index([agentId])
+}
+
+/// A payment as reported by the agent (expected side of reconciliation).
+model AgentPayment {
+  id          String          @id
+  tripId      String
+  trip        Trip            @relation(fields: [tripId], references: [id])
+  agentId     String
+  agent       Agent           @relation(fields: [agentId], references: [id])
+  clientId    String
+  client      Client          @relation(fields: [clientId], references: [id])
+  channel     Channel
+  day         Int
+  amount      BigInt
+  allocations BankAllocation[]
+
+  @@index([agentId, channel])
+  @@index([channel, amount])
+}
+
+/// One credit line of an imported bank statement (actual side of reconciliation).
+model BankLine {
+  id              String           @id
+  externalRef     String           @unique // re-importing the same file cannot duplicate a line
+  day             Int
+  amount          BigInt
+  counterpartyTin String?
+  purpose         String
+  importedAt      DateTime         @default(now())
+  status          String           @default("NEW") // NEW | AUTO | MANUAL | MANUAL_QUEUE | UNMATCHED
+  rule            String?
+  candidates      Json?
+  allocations     BankAllocation[]
+
+  @@index([status])
+  @@index([day])
+}
+
+/// Links a bank line to the payments it settles; one line may settle several (terminal batch).
+model BankAllocation {
+  id        String       @id @default(cuid())
+  lineId    String
+  line      BankLine     @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  paymentId String       @unique // a payment is settled by at most one bank line
+  payment   AgentPayment @relation(fields: [paymentId], references: [id])
+  status    MatchStatus
+  createdAt DateTime     @default(now())
+
+  @@index([lineId])
+}
+
+/// Append-only audit trail of reconciliation runs and manual decisions.
+model AuditEvent {
+  id        String   @id @default(cuid())
+  at        DateTime @default(now())
+  action    String
+  detail    Json
+}
